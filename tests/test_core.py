@@ -58,3 +58,19 @@ def test_silkscreen_font_and_overlap():
     assert ("SILK-FONT-SIZE", ("R1",)) in rules          # 60 vs 主流 40
     assert any(r == "SILK-TEXT-OVERLAP" for r, _ in rules)  # 板名与 REV A 互压
     assert not any(r == "SILK-HIDDEN" for r, _ in rules)
+
+
+def test_silk_over_pad_and_bbox():
+    from boardgate.core.models import Component, Pad, SilkText
+    from boardgate.rules.silkscreen import check_board_silkscreen
+    board = load_board()
+    board.components.append(Component(
+        designator="C9", x=1000, y=1000,
+        pads=[Pad(number="1", x=1000, y=1000, width=40, height=40, layer=1)]))
+    board.silk_texts.append(SilkText(
+        text="C9", kind="designator", parent_designator="C9", layer=3,
+        x=990, y=990, font_size=45, line_width=6,
+        bbox={"minX": 990, "minY": 990, "maxX": 1030, "maxY": 1035}))
+    rules = {(f.rule_id, tuple(f.designators))
+             for f in check_board_silkscreen(board)}
+    assert ("SILK-OVER-PAD", ("C9", "C9")) in rules

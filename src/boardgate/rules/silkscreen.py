@@ -18,7 +18,12 @@ CHAR_WIDTH_RATIO = 0.6  # 推测，待 P3 标定
 
 
 def text_corners(t: SilkText) -> list[tuple[float, float]]:
-    """文字旋转矩形四角（锚点按左下角近似，待 P3 确认 AlignMode 语义）。"""
+    """文字占位四角：有实测 BBox 用 BBox（2026-12-22 实测精确贴合，
+    锚点左下 alignMode=3）；否则旋转矩形近似，字宽系数 0.6 为估算。"""
+    if t.bbox:
+        b = t.bbox
+        return [(b["minX"], b["minY"]), (b["maxX"], b["minY"]),
+                (b["maxX"], b["maxY"]), (b["minX"], b["maxY"])]
     w = t.font_size * CHAR_WIDTH_RATIO * max(len(t.text), 1)
     h = t.font_size
     rad = math.radians(t.rotation)
@@ -112,7 +117,43 @@ def check_text_overlap(texts: list[SilkText]) -> list[Finding]:
     return findings
 
 
+def check_text_over_pads(board: BoardData) -> list[Finding]:
+    """丝印压焊盘：文字盒与同面焊盘矩形相交。顶层丝印(3)对顶层焊盘(1)，
+    底层丝印(4)对底层焊盘(2)，多层焊盘(12)两面都算。焊盘矩形按
+    中心±宽高/2 近似（旋转焊盘未建模，报告标近似）。"""
+    findings: list[Finding] = []
+    silk_layer_of_pad = {1: 3, 2: 4}
+    for comp in board.components:
+        for pad in comp.pads:
+            if not pad.width or not pad.height:
+                continue
+            pad_rect = [(pad.x - pad.width / 2, pad.y - pad.height / 2),
+                        (pad.x + pad.width / 2, pad.y - pad.height / 2),
+                        (pad.x + pad.width / 2, pad.y + pad.height / 2),
+                        (pad.x - pad.width / 2, pad.y + pad.height / 2)]
+            for t in board.silk_texts:
+                if not t.visible or not t.text or t.font_size <= 0:
+                    continue
+                if pad.layer in silk_layer_of_pad and \
+                        t.layer != silk_layer_of_pad[pad.layer]:
+                    continue
+                if _rects_overlap(text_corners(t), pad_rect):
+                    findings.append(Finding(
+                        rule_id="SILK-OVER-PAD",
+                        severity=Severity.SHOULD_FIX,
+                        title=f"丝印压焊盘：{t.text} 压住 {comp.designator} 的 {pad.number} 脚",
+                        detail="丝印印在焊盘上会被阻焊/上锡遮掉，投板后看不见"
+                               "（矩形近似判定，请目视确认）。",
+                        designators=[d for d in (t.parent_designator,
+                                                 comp.designator) if d],
+                        location={"x": t.x, "y": t.y},
+                        suggestion="把这处丝印挪到焊盘外空位（确认后回写）。",
+                    ))
+    return findings
+
+
 def check_board_silkscreen(board: BoardData) -> list[Finding]:
     return (check_font_consistency(board.silk_texts)
             + check_hidden_designators(board.silk_texts)
-            + check_text_overlap(board.silk_texts))
+            + check_text_overlap(board.silk_texts)
+            + check_text_over_pads(board))

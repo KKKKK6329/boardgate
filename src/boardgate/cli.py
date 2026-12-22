@@ -21,12 +21,33 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="boardgate", description="投板守门员")
     sub = parser.add_subparsers(dest="cmd", required=True)
     chk = sub.add_parser("check", help="对板数据 JSON 跑检查并出报告")
-    chk.add_argument("--board", required=True, help="BoardData JSON 文件")
+    chk.add_argument("--board", required=False, default="", help="BoardData JSON 文件")
     chk.add_argument("--library", help="C 编号->库真身 JSON（L1 检查用）")
     chk.add_argument("--out", help="报告输出路径，缺省打印到 stdout")
+    chk.add_argument("--session", help="lceda-pro 会话 id：直连采集当前 PCB 并查库")
+    chk.add_argument("--lceda", default="lceda-pro", help="lceda-pro 可执行路径")
+    chk.add_argument("--board-out", help="采集到的板数据 JSON 落盘路径")
     args = parser.parse_args(argv)
 
     if args.cmd == "check":
+        if args.session:
+            from .eda.collect import collect_board, collect_library
+            raw = collect_board(args.session, args.lceda)
+            if args.board_out:
+                Path(args.board_out).write_text(
+                    json.dumps(raw, ensure_ascii=False, indent=1), "utf-8")
+            board = BoardData.from_dict(raw)
+            library = {k: LibraryPart(supplier_part=k, **v) for k, v in
+                       collect_library(args.session, args.lceda,
+                                       [c.supplier_part for c in board.components]).items()}
+            findings = check_board_silkscreen(board) + check_board_l1(board.components, library)
+            report = render_markdown(board, findings)
+            if args.out:
+                Path(args.out).write_text(report, "utf-8")
+                print(f"报告已写入 {args.out}，共 {len(findings)} 项发现")
+            else:
+                print(report)
+            return 1 if any(f.severity.value == "must_fix" for f in findings) else 0
         board = BoardData.from_dict(json.loads(Path(args.board).read_text("utf-8")))
         findings = check_board_silkscreen(board)
         if args.library:

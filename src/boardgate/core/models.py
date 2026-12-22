@@ -68,6 +68,7 @@ class Component:
     pads: list[Pad] = field(default_factory=list)
     # 本体包围盒（mil，板坐标）；来源分级见 PROBE_PLAN P4，None=未知
     body_bbox: Optional[dict[str, float]] = None
+    primitive_id: str = ""
 
 
 @dataclass
@@ -86,6 +87,7 @@ class SilkText:
     visible: bool = True
     align_mode: str = ""
     primitive_id: str = ""
+    bbox: Optional[dict[str, float]] = None  # 实测包围盒（mil），优先于估算
 
 
 @dataclass
