@@ -1,0 +1,1 @@
+{"C000001":{"description":"钽电容 10uF 示例（虚构）","footprint":"CASE-B_3528","manufacturer_part":"TAJ-B-10uF-example","value":"10uF","voltage_rated":"16V"},"C000002":{"footprint":"0603","value":"10uF","voltage_rated":"16V"},"C000003":{"footprint":"C0603","value":"0.1uF","voltage_rated":"50V"},"C000004":{"footprint":"0603","value":"10kΩ"}}

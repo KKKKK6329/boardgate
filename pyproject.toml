@@ -1,0 +1,16 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "boardgate"
+version = "0.1.0"
+description = "投板守门员 BoardGate —— 投板前 AI 体检 Agent（嘉立创EDA）"
+requires-python = ">=3.10"
+license = {text = "MIT"}
+
+[project.scripts]
+boardgate = "boardgate.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
