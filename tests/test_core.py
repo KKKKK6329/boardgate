@@ -74,3 +74,34 @@ def test_silk_over_pad_and_bbox():
     rules = {(f.rule_id, tuple(f.designators))
              for f in check_board_silkscreen(board)}
     assert ("SILK-OVER-PAD", ("C9", "C9")) in rules
+
+
+def test_silk_over_body():
+    from boardgate.core.models import BoardData, Component, SilkText
+    body = {"minX": 900, "minY": 900, "maxX": 1100, "maxY": 1000}
+    board = BoardData(
+        components=[
+            Component(designator="U1", layer=1, x=1000, y=950, body_bbox=body),
+            # 底层器件：顶层丝印压上去不算（不在同一面）
+            Component(designator="U2", layer=2, x=1000, y=950, body_bbox=body),
+            # 无本体包围盒：不判，不拿焊盘范围冒充
+            Component(designator="U3", layer=1, x=1000, y=950),
+        ],
+        silk_texts=[
+            # 大半落在 U1 本体上 -> 报
+            SilkText(text="U1", kind="designator", parent_designator="U1",
+                     layer=3, x=950, y=940, font_size=45,
+                     bbox={"minX": 950, "minY": 940, "maxX": 1010, "maxY": 985}),
+            # 本体旁边 -> 不报
+            SilkText(text="REV", kind="string", layer=3, x=1200, y=940,
+                     font_size=45,
+                     bbox={"minX": 1200, "minY": 940, "maxX": 1290, "maxY": 985}),
+            # 只擦边（重叠 <30%）-> 不报
+            SilkText(text="TP1", kind="designator", parent_designator="TP1",
+                     layer=3, x=1080, y=940, font_size=45,
+                     bbox={"minX": 1080, "minY": 940, "maxX": 1170, "maxY": 985}),
+        ])
+    hits = [f for f in check_board_silkscreen(board)
+            if f.rule_id == "SILK-OVER-BODY"]
+    assert [(f.designators, f.evidence["overlap_ratio"] >= 0.3)
+            for f in hits] == [(["U1", "U1"], True)]

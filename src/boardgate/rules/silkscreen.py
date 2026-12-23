@@ -1,8 +1,8 @@
 """模块① 丝印医生（离线几何/统计部分）。
 
-已实现：字号/线宽离群、位号隐藏、文字互压（旋转矩形近似）。
-待探针定版：FontSize 单位与字宽系数（P3）、本体包围盒来源（P4）、
-压焊盘判定（需焊盘矩形，数据结构已备，判定函数已写，待真实数据校准）。
+已实现：字号/线宽离群、位号隐藏、文字互压（旋转矩形近似）、
+压焊盘、压本体（需 body_bbox；采集层本体包围盒来源待探针 P4 定版，
+无 body_bbox 的器件不判，不拿焊盘范围冒充本体免得误报）。
 文字占位用旋转矩形近似：宽 = 字号 * 0.6 * 字符数，高 = 字号。
 系数 0.6 为推测值，探针 P3 用 BBox 标定后改。
 """
@@ -152,8 +152,54 @@ def check_text_over_pads(board: BoardData) -> list[Finding]:
     return findings
 
 
+def check_text_over_body(board: BoardData) -> list[Finding]:
+    """丝印压本体：文字盒与同面器件本体包围盒重叠面积占文字盒
+    >=30% 才报（擦边不报，免得贴着本体放的位号被误伤）。
+    顶层器件(1)对顶层丝印(3)，底层器件(2)对底层丝印(4)。
+    本体包围盒缺失的器件跳过——来源待探针 P4 定版。"""
+    findings: list[Finding] = []
+    silk_layer_of_comp = {1: 3, 2: 4}
+    for comp in board.components:
+        if not comp.body_bbox or comp.layer not in silk_layer_of_comp:
+            continue
+        b = comp.body_bbox
+        for t in board.silk_texts:
+            if not t.visible or not t.text or t.font_size <= 0:
+                continue
+            if t.layer != silk_layer_of_comp[comp.layer]:
+                continue
+            pts = text_corners(t)
+            tx0 = min(p[0] for p in pts); tx1 = max(p[0] for p in pts)
+            ty0 = min(p[1] for p in pts); ty1 = max(p[1] for p in pts)
+            text_area = (tx1 - tx0) * (ty1 - ty0)
+            if text_area <= 0:
+                continue
+            ox = min(tx1, b["maxX"]) - max(tx0, b["minX"])
+            oy = min(ty1, b["maxY"]) - max(ty0, b["minY"])
+            if ox <= 0 or oy <= 0:
+                continue
+            ratio = ox * oy / text_area
+            if ratio < 0.3:
+                continue
+            findings.append(Finding(
+                rule_id="SILK-OVER-BODY",
+                severity=Severity.SHOULD_FIX,
+                title=f"丝印压本体：{t.text} 被 {comp.designator} 挡住",
+                detail=(f"这处丝印约 {ratio:.0%} 落在 {comp.designator} "
+                        "本体底下，焊上器件后看不见，调试找位号费劲"
+                        "（包围盒近似判定，请目视确认）。"),
+                designators=[d for d in (t.parent_designator,
+                                         comp.designator) if d],
+                location={"x": t.x, "y": t.y},
+                suggestion="把这处丝印挪到本体外空位（确认后回写）。",
+                evidence={"overlap_ratio": round(ratio, 2)},
+            ))
+    return findings
+
+
 def check_board_silkscreen(board: BoardData) -> list[Finding]:
     return (check_font_consistency(board.silk_texts)
             + check_hidden_designators(board.silk_texts)
             + check_text_overlap(board.silk_texts)
-            + check_text_over_pads(board))
+            + check_text_over_pads(board)
+            + check_text_over_body(board))
