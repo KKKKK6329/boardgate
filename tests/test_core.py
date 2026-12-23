@@ -105,3 +105,65 @@ def test_silk_over_body():
             if f.rule_id == "SILK-OVER-BODY"]
     assert [(f.designators, f.evidence["overlap_ratio"] >= 0.3)
             for f in hits] == [(["U1", "U1"], True)]
+
+
+def test_polarity_suspect_list():
+    from boardgate.core.models import BoardData, Component, Pad, SilkText
+    from boardgate.rules.polarity import check_board_polarity
+
+    def pads(x, y, layer=1):
+        return [Pad(number="1", net="3V3", x=x - 60, y=y, layer=layer),
+                Pad(number="2", net="GND", x=x + 60, y=y, layer=layer)]
+
+    board = BoardData(
+        components=[
+            # 钽电容（CASE 壳号）附近无标记 -> 报
+            Component(designator="C10", layer=1, x=1000, y=1000,
+                      footprint="CASE-D_7343", description="钽电容 100uF",
+                      pads=pads(1000, 1000)),
+            # 钽电容附近有 + -> 不报
+            Component(designator="C11", layer=1, x=2000, y=1000,
+                      footprint="CASE-B_3528", pads=pads(2000, 1000)),
+            # 普通陶瓷电容 -> 不报
+            Component(designator="C12", layer=1, x=3000, y=1000,
+                      footprint="C0603", description="陶瓷电容 MLCC 100nF",
+                      pads=pads(3000, 1000)),
+            # 二极管无标记 -> 报
+            Component(designator="D1", layer=1, x=1000, y=2000,
+                      footprint="SOD-123", pads=pads(1000, 2000)),
+            # 底层钽电容：+ 在顶层丝印不算（同面才算）-> 报
+            Component(designator="C13", layer=2, x=2000, y=2000,
+                      footprint="CASE-C_6032", pads=pads(2000, 2000, 2)),
+            # 电阻 / LED 驱动 IC（描述含 LED）-> 不报
+            Component(designator="R9", layer=1, x=3000, y=2000,
+                      footprint="R0603", pads=pads(3000, 2000)),
+            Component(designator="U9", layer=1, x=3000, y=3000,
+                      footprint="SOT-23-6", description="LED 驱动芯片"),
+        ],
+        silk_texts=[
+            SilkText(text="+", kind="string", layer=3, x=1900, y=1000,
+                     font_size=45),
+            SilkText(text="+", kind="string", layer=3, x=1900, y=2000,
+                     font_size=45),
+            # +5V 电源标不是极性标，贴着 D1 也不算数
+            SilkText(text="+5V", kind="string", layer=3, x=900, y=2000,
+                     font_size=45),
+        ])
+    hits = check_board_polarity(board)
+    assert [f.designators for f in hits] == [["C10"], ["D1"], ["C13"]]
+    assert all(f.rule_id == "POLARITY-NO-MARK" for f in hits)
+    assert all(f.severity.value == "note" for f in hits)
+    assert all("需人工确认" in f.title and "不代表极性反了" in f.detail
+               for f in hits)
+    c10 = hits[0]
+    assert c10.evidence["kind"] == "钽电容"
+    assert c10.evidence["pads"][0] == {"number": "1", "net": "3V3"}
+    assert c10.evidence["nearest_mark"]["text"] == "+"
+    assert c10.evidence["nearest_mark"]["distance_mil"] > 200
+    assert hits[2].evidence["checked_silk_layer"] == 4
+
+    # 底层器件 + 底层丝印标记 -> 不报
+    board.silk_texts.append(SilkText(text="+", kind="string", layer=4,
+                                     x=1900, y=2000, font_size=45))
+    assert [f.designators for f in check_board_polarity(board)] == \
+        [["C10"], ["D1"]]

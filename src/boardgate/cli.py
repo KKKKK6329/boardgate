@@ -14,6 +14,7 @@ from pathlib import Path
 from .core.models import BoardData
 from .report import render_markdown
 from .rules.bom_l1 import LibraryPart, check_board_l1
+from .rules.polarity import check_board_polarity
 from .rules.silkscreen import check_board_silkscreen
 
 
@@ -40,7 +41,9 @@ def main(argv: list[str] | None = None) -> int:
             library = {k: LibraryPart(supplier_part=k, **v) for k, v in
                        collect_library(args.session, args.lceda,
                                        [c.supplier_part for c in board.components]).items()}
-            findings = check_board_silkscreen(board) + check_board_l1(board.components, library)
+            findings = (check_board_silkscreen(board)
+                        + check_board_polarity(board)
+                        + check_board_l1(board.components, library))
             report = render_markdown(board, findings)
             if args.out:
                 Path(args.out).write_text(report, "utf-8")
@@ -49,7 +52,7 @@ def main(argv: list[str] | None = None) -> int:
                 print(report)
             return 1 if any(f.severity.value == "must_fix" for f in findings) else 0
         board = BoardData.from_dict(json.loads(Path(args.board).read_text("utf-8")))
-        findings = check_board_silkscreen(board)
+        findings = check_board_silkscreen(board) + check_board_polarity(board)
         if args.library:
             raw = json.loads(Path(args.library).read_text("utf-8"))
             library = {k: LibraryPart(supplier_part=k, **v) for k, v in raw.items()}
