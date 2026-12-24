@@ -65,3 +65,12 @@ P8 官方器件标准化 UI 行为（要老大截图）；P9 封装内嵌图元/
 - 丝印医生：采集（属性+自由文本+BBox+bodyBBox）与回写（modify/create/save/持久化）全通，骨架的 0.6 字宽系数可由 BBox 实测标定（首样本 0.638）。可直接进入真板数据联调。
 - 物料 L1：getByLcscIds 通道成立且字段齐；待验「带编号器件放上板后 PCB 侧读法」与改值场景。L2 受 batchSearch 离线限制，改走 search 逐词+本地精确过滤，限频待测。
 - 架构定版：A 线，宿主 Python + invoke JS 代码文件；客户端版本锁定 4.1.128（两边一致）。
+
+### P15 网络/走线/差分对采集 ✅ 实测（2026-12-24，阻抗模块）
+新建探针工程「BoardGate 阻抗探针」（空 PCB 起步）实测：
+- `pcb_Net.getAllNetsName()` / `getAllNets()`：空板返回 []；画走线后返回全部网络，`getAllNets` 每项 {net, color, length(mil)} ✅
+- `pcb_PrimitiveLine.create(net, layer, startX, startY, endX, endY, lineWidth)` 成功建走线（USB_DP/DM、ETH_TXP/TXN、RF_ANT、RESET_N、CLK_25M 共 7 条，线宽 6/8/12mil，顶层 layer=1）；`getAll()` 读回 getState_Net/Layer/LineWidth/StartX/Y/EndX/Y 与写入一致 ✅。走线间距无现成字段，由线段几何算（边到边=中心距−两线宽均值）。
+- `pcb_Drc.createDifferentialPair(name, positiveNet, negativeNet)` 返回 true；`getAllDifferentialPairs()` 返回 [{name, positiveNet, negativeNet}] ✅（ETH_TX 实测）。`getAllNetClasses()` 空板返回 []。
+- `pcb_Drc.getNetRules()` 可读：每网络一条，Safe Spacing/Track 等多为 "default"，差分对成员多 "Differential Pair": "default" 字段——规则值未设定时读不到具体线宽线距，阻抗表只报实际走线值。
+- `getStackup()` 复测与 P10 一致：默认两层、铜厚 1.379mil、FR4 59.45mil/εr4.5、总厚 62.99mil，layers[] 带 kind(copper/dielectric/other)/thickness/permittivity ✅。当前规则配置名 "JLCPCB Capability(Two Layers Board)"。
+- 未测：弧线走线（pcb_PrimitiveArc，探针板为 0 条）、内层走线层号、多层板叠层解析、已设定差分规则时 getNetRules 的具体数值形态。

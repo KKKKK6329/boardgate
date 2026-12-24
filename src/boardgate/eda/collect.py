@@ -72,6 +72,18 @@ for (const p of pads) {
     shape: shape[0] || '', rotation: p.getState_Rotation()});
 }
 try { out.stackup = await eda.pcb_Layer.getStackup(); } catch(e) { out.stackup = null; }
+// 网络/差分对/走线（2026-12-24 探针实测，见 PROBE_RESULTS P15）
+try { out.nets_raw = await eda.pcb_Net.getAllNets(); } catch(e) { out.nets_raw = []; }
+try { out.differential_pairs = await eda.pcb_Drc.getAllDifferentialPairs(); }
+catch(e) { out.differential_pairs = []; }
+out.tracks = [];
+try {
+  const lines = await eda.pcb_PrimitiveLine.getAll();
+  for (const l of lines) out.tracks.push({net: l.getState_Net() || '',
+    layer: l.getState_Layer(), width: l.getState_LineWidth(),
+    start_x: l.getState_StartX(), start_y: l.getState_StartY(),
+    end_x: l.getState_EndX(), end_y: l.getState_EndY()});
+} catch(e) { /* 无走线通道时保持空，阻抗模块降级 */ }
 return out;
 """
 
@@ -120,7 +132,18 @@ def collect_board(session: str, lceda: str, project_name: str = "") -> dict:
             p.pop("rotation", None)
             p["hole_diameter"] = 0.0
     raw["project_name"] = project_name
-    raw["nets"] = []
+    diff_of = {}
+    for dp in raw.get("differential_pairs", []):
+        diff_of[dp.get("positiveNet", "")] = (dp.get("name", ""), True)
+        diff_of[dp.get("negativeNet", "")] = (dp.get("name", ""), False)
+    raw["nets"] = [{
+        "name": n.get("net", ""),
+        "differential_name": diff_of.get(n.get("net", ""), ("", None))[0],
+        "is_positive": diff_of.get(n.get("net", ""), ("", None))[1],
+        "length": n.get("length", 0.0),
+    } for n in raw.pop("nets_raw", []) if n.get("net")]
+    raw.setdefault("tracks", [])
+    raw.setdefault("differential_pairs", [])
     raw["board_outline"] = []
     raw["meta"] = {"source": "lceda-pro invoke", "client": "4.1.128"}
     return raw

@@ -167,3 +167,72 @@ def test_polarity_suspect_list():
                                      x=1900, y=2000, font_size=45))
     assert [f.designators for f in check_board_polarity(board)] == \
         [["C10"], ["D1"]]
+
+
+# ---- 阻抗模块（设计稿六用例，2026-12-24）----
+from boardgate.core.models import Net, Track
+from boardgate.rules.impedance import build_impedance
+
+_DEFAULT_STACKUP = {"totalThickness": 62.99, "unit": "mil", "layers": [
+    {"layerId": 1, "kind": "copper", "thickness": 1.379},
+    {"layerId": 361, "kind": "dielectric", "material": "FR4",
+     "thickness": 59.45, "permittivity": 4.5},
+    {"layerId": 2, "kind": "copper", "thickness": 1.378}]}
+
+
+def _imp_board(net_names, pairs=None, stackup=_DEFAULT_STACKUP):
+    tracks = [Track(net=n, layer=1, width=8, start_x=1000,
+                    start_y=3000 - 40 * i, end_x=3000,
+                    end_y=3000 - 40 * i)
+              for i, n in enumerate(net_names)]
+    return BoardData(nets=[Net(name=n) for n in net_names], tracks=tracks,
+                     differential_pairs=pairs or [], stackup=stackup)
+
+
+def test_imp_usb_uncreated_pair():
+    imp = build_impedance(_imp_board(["USB_DP", "USB_DM"]))
+    row = imp["rows"][0]
+    assert (row["kind"], row["target_ohm"]) == ("usb", 90)
+    assert row["gap_mil"] == 32.0  # 中心距40 - 线宽8
+    assert [f.rule_id for f in imp["findings"]] == [
+        "IMP-DIFF-NOT-CREATED", "IMP-STACKUP-DEFAULT"]
+    assert "USB_DP/USB_DM：差分阻抗 90Ω" in imp["fab_notes"]
+    assert "公式估算，以板厂叠层为准" in imp["fab_notes"]
+
+
+def test_imp_ethernet_created_pair():
+    imp = build_impedance(_imp_board(
+        ["ETH_TXP", "ETH_TXN"],
+        pairs=[{"name": "ETH_TX", "positiveNet": "ETH_TXP",
+                "negativeNet": "ETH_TXN"}]))
+    row = imp["rows"][0]
+    assert (row["kind"], row["target_ohm"], row["status"]) == (
+        "ethernet", 100, "已建差分对")
+    assert not any(f.rule_id == "IMP-DIFF-NOT-CREATED"
+                   for f in imp["findings"])
+
+
+def test_imp_rf_single_ended():
+    imp = build_impedance(_imp_board(["RF_ANT"]))
+    assert [(r["kind"], r["target_ohm"]) for r in imp["rows"]] == [("rf", 50)]
+
+
+def test_imp_ordinary_signals_not_flagged():
+    # RESET_N 的 _N 是低有效、CLK_25M 是普通时钟：不套目标、不误报
+    imp = build_impedance(_imp_board(["CLK_25M", "RESET_N"]))
+    assert imp["rows"] == [] and imp["findings"] == []
+
+
+def test_imp_missing_stackup_no_crash():
+    imp = build_impedance(_imp_board(["USB_DP", "USB_DM"], stackup=None))
+    assert imp["rows"][0]["estimate_ohm"] is None
+    assert any(f.rule_id == "IMP-STACKUP-DEFAULT" for f in imp["findings"])
+    assert "叠层：未定" in imp["fab_notes"]
+
+
+def test_imp_unidentified_pair_no_target():
+    imp = build_impedance(_imp_board(["SIG_A", "SIG_B"]))
+    row = imp["rows"][0]
+    assert row["kind"] == "unknown" and row["target_ohm"] is None
+    assert any(f.rule_id == "IMP-PAIR-UNIDENTIFIED" for f in imp["findings"])
+    assert "SIG_A" not in imp["fab_notes"]  # 未识别不进投板说明

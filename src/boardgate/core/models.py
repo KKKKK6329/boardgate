@@ -93,8 +93,21 @@ class SilkText:
 @dataclass
 class Net:
     name: str
-    differential_name: str = ""
+    differential_name: str = ""   # 已建差分对名称，空=未建对/未知
     is_positive: Optional[bool] = None
+    length: float = 0.0           # mil，pcb_Net.getAllNets 实测字段
+
+
+@dataclass
+class Track:
+    """走线段（pcb_PrimitiveLine.getAll 实测字段，单位 mil）。"""
+    net: str
+    layer: int = 1
+    width: float = 0.0
+    start_x: float = 0.0
+    start_y: float = 0.0
+    end_x: float = 0.0
+    end_y: float = 0.0
 
 
 @dataclass
@@ -103,6 +116,9 @@ class BoardData:
     components: list[Component] = field(default_factory=list)
     silk_texts: list[SilkText] = field(default_factory=list)
     nets: list[Net] = field(default_factory=list)
+    tracks: list[Track] = field(default_factory=list)
+    # 已建差分对 [{"name","positiveNet","negativeNet"}]（pcb_Drc 实测）
+    differential_pairs: list[dict[str, Any]] = field(default_factory=list)
     board_outline: list[dict[str, float]] = field(default_factory=list)  # 多边形点
     stackup: Optional[dict[str, Any]] = None
     meta: dict[str, Any] = field(default_factory=dict)  # 采集来源/版本/模式
@@ -118,6 +134,8 @@ class BoardData:
             components=comps,
             silk_texts=[SilkText(**t) for t in d.get("silk_texts", [])],
             nets=[Net(**n) for n in d.get("nets", [])],
+            tracks=[Track(**t) for t in d.get("tracks", [])],
+            differential_pairs=d.get("differential_pairs", []),
             board_outline=d.get("board_outline", []),
             stackup=d.get("stackup"),
             meta=d.get("meta", {}),

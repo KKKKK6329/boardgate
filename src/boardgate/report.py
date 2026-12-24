@@ -9,7 +9,8 @@ _LABEL = {Severity.MUST_FIX: "🔴 必须改", Severity.SHOULD_FIX: "🟡 建议
           Severity.NOTE: "🔵 提示"}
 
 
-def render_markdown(board: BoardData, findings: list[Finding]) -> str:
+def render_markdown(board: BoardData, findings: list[Finding],
+                    impedance: dict | None = None) -> str:
     counts = Counter(f.severity for f in findings)
     lines = [f"# 投板守门员报告 · {board.project_name or '未命名工程'}", "",
              f"器件 {len(board.components)} 个，丝印文字 {len(board.silk_texts)} 处，"
@@ -32,4 +33,31 @@ def render_markdown(board: BoardData, findings: list[Finding]) -> str:
             if f.source:
                 lines.append(f"- 出处：{f.source}")
             lines.append("")
+    if impedance is not None:
+        lines += _impedance_section(impedance)
     return "\n".join(lines)
+
+
+def _impedance_section(imp: dict) -> list[str]:
+    """阻抗表 + 投板工艺说明（目标表口径与估算标注见 rules/impedance）。"""
+    lines = ["## 阻抗表", "",
+             f"叠层：{imp['stackup']['summary']}", ""]
+    if not imp["rows"]:
+        lines += ["未识别到阻抗控制网络（USB/以太网差分、射频单端）。", ""]
+    else:
+        lines += ["| 网络 | 类型 | 目标 | 状态 | 线宽(mil) | 间距边到边(mil) | 层 | 公式估算 |",
+                  "|---|---|---|---|---|---|---|---|"]
+        for r in imp["rows"]:
+            lines.append(
+                f"| {'/'.join(r['nets'])} | {r['kind_label']} | "
+                f"{str(r['target_ohm']) + 'Ω' if r['target_ohm'] else '—'} | "
+                f"{r['status']} | "
+                f"{'/'.join(f'{w:g}' for w in r['widths_mil']) or '—'} | "
+                f"{r['gap_mil'] if r['gap_mil'] is not None else '—'} | "
+                f"{','.join(map(str, r['layers'])) or '—'} | "
+                f"{str(r['estimate_ohm']) + 'Ω' if r['estimate_ohm'] else '—'} |")
+        lines += ["", "公式估算为微带线近似式量级参考，公式估算，以板厂叠层为准；"
+                      "不作阻抗合格判定。", ""]
+    lines += ["## 投板工艺说明（可直接贴给板厂）", "", "```",
+              imp["fab_notes"], "```", ""]
+    return lines
