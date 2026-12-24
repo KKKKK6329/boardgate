@@ -86,7 +86,7 @@ def normalize_footprint(fp: str) -> str:
     if s in _FOOTPRINT_ALIASES:
         return _FOOTPRINT_ALIASES[s]
     # 钽电容壳号：CASE-A/B/C/D/E、A_3216 等形态保留壳号字母
-    m = re.search(r"CASE[-_ ]?([A-E])\b", s)
+    m = re.search(r"CASE[-_ ]?([A-E])(?![A-Z])", s)
     if m:
         return f"TANT-{m.group(1)}"
     return s

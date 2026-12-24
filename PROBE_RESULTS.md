@@ -74,3 +74,8 @@ P8 官方器件标准化 UI 行为（要老大截图）；P9 封装内嵌图元/
 - `pcb_Drc.getNetRules()` 可读：每网络一条，Safe Spacing/Track 等多为 "default"，差分对成员多 "Differential Pair": "default" 字段——规则值未设定时读不到具体线宽线距，阻抗表只报实际走线值。
 - `getStackup()` 复测与 P10 一致：默认两层、铜厚 1.379mil、FR4 59.45mil/εr4.5、总厚 62.99mil，layers[] 带 kind(copper/dielectric/other)/thickness/permittivity ✅。当前规则配置名 "JLCPCB Capability(Two Layers Board)"。
 - 未测：弧线走线（pcb_PrimitiveArc，探针板为 0 条）、内层走线层号、多层板叠层解析、已设定差分规则时 getNetRules 的具体数值形态。
+
+### P16 L2 查库 search 通道 ✅ 实测（2026-12-24，BOM L2）
+- `lib_Device.search(keyword, undefined, undefined, undefined, limit, 1)` 免登录可用，返回项含 name/supplierId/footprintName/description/classification（如 ["电容","钽电容"]），otherProperty 带 Value / Supplier Footprint（如 CASE-B_3528）/ Voltage Rated——类别+值+封装本地精确过滤原料齐。
+- 冷启动库未初始化时抛错「库列表尚未初始化完成」，约数秒后恢复；该词按查不了处理、不下结论。
+- 实测：搜 100uF 前 50 条同值器件封装为钽壳号/电解，无 0603 MLCC；10uF/0603、100nF/0603、100uF/CASE-B 均精确命中。L2 只取前 50 条，冷门组合可能漏查到，报告措辞为「未查到」。

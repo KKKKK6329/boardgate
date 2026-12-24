@@ -155,3 +155,34 @@ def collect_library(session: str, lceda: str, supplier_ids: list[str]) -> dict:
         return {}
     raw = invoke(session, LIBRARY_JS, lceda, args={"ids": ids})
     return {k: v for k, v in raw.items() if v}
+
+
+SEARCH_JS = r"""
+const out = {};
+for (const kw of __CLI__.args.keywords) {
+  try {
+    const r = await eda.lib_Device.search(kw, undefined, undefined, undefined,
+                                          __CLI__.args.limit, 1);
+    out[kw] = (r || []).map(d => { const op = d.otherProperty || {};
+      return {name: d.name || '', supplier_part: d.supplierId || '',
+        footprint: d.footprintName || '',
+        supplier_footprint: op['Supplier Footprint'] || '',
+        value: op['Value'] || '', voltage_rated: op['Voltage Rated'] || '',
+        description: d.description || '',
+        classification: d.classification || []}; });
+  } catch(e) { out[kw] = null; }
+}
+return out;
+"""
+
+
+def collect_search(session: str, lceda: str, keywords: list[str],
+                   limit: int = 50) -> dict:
+    """L2 查库：逐词 lib_Device.search（2026-12-24 实测，免登录可用；
+    冷启动库未初始化会报错，该词返回 None 表示查不了、不下结论）。
+    返回 {keyword: [候选 dict] | None}。"""
+    kws = sorted({k for k in keywords if k})
+    if not kws:
+        return {}
+    return invoke(session, SEARCH_JS, lceda,
+                  args={"keywords": kws, "limit": limit})

@@ -14,9 +14,11 @@ from pathlib import Path
 from .core.models import BoardData
 from .report import render_markdown
 from .rules.bom_l1 import LibraryPart, check_board_l1
+from .rules.bom_l2_l3 import check_board_l2, check_board_l3
 from .rules.impedance import build_impedance
 from .rules.polarity import check_board_polarity
 from .rules.silkscreen import check_board_silkscreen
+from .rules.spec_pack import check_board_spec_r1_r3
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -29,11 +31,13 @@ def main(argv: list[str] | None = None) -> int:
     chk.add_argument("--session", help="lceda-pro 会话 id：直连采集当前 PCB 并查库")
     chk.add_argument("--lceda", default="lceda-pro", help="lceda-pro 可执行路径")
     chk.add_argument("--board-out", help="采集到的板数据 JSON 落盘路径")
+    chk.add_argument("--search-cache",
+                     help="L2 查库缓存 JSON（keyword->候选列表，离线用）")
     args = parser.parse_args(argv)
 
     if args.cmd == "check":
         if args.session:
-            from .eda.collect import collect_board, collect_library
+            from .eda.collect import collect_board, collect_library, collect_search
             raw = collect_board(args.session, args.lceda)
             if args.board_out:
                 Path(args.board_out).write_text(
@@ -43,9 +47,17 @@ def main(argv: list[str] | None = None) -> int:
                        collect_library(args.session, args.lceda,
                                        [c.supplier_part for c in board.components]).items()}
             imp = build_impedance(board)
+            search_cache = collect_search(
+                args.session, args.lceda,
+                [c.value.strip() for c in board.components
+                 if not c.supplier_part and c.value.strip()])
             findings = (check_board_silkscreen(board)
                         + check_board_polarity(board) + imp["findings"]
-                        + check_board_l1(board.components, library))
+                        + check_board_spec_r1_r3(board)
+                        + check_board_l1(board.components, library)
+                        + check_board_l2(board.components,
+                                         lambda kw: search_cache.get(kw))
+                        + check_board_l3(board.components))
             report = render_markdown(board, findings, impedance=imp)
             if args.out:
                 Path(args.out).write_text(report, "utf-8")
@@ -56,7 +68,12 @@ def main(argv: list[str] | None = None) -> int:
         board = BoardData.from_dict(json.loads(Path(args.board).read_text("utf-8")))
         imp = build_impedance(board)
         findings = (check_board_silkscreen(board) + check_board_polarity(board)
-                    + imp["findings"])
+                    + imp["findings"] + check_board_spec_r1_r3(board)
+                    + check_board_l3(board.components))
+        if args.search_cache:
+            cache = json.loads(Path(args.search_cache).read_text("utf-8"))
+            findings += check_board_l2(board.components,
+                                       lambda kw: cache.get(kw))
         if args.library:
             raw = json.loads(Path(args.library).read_text("utf-8"))
             library = {k: LibraryPart(supplier_part=k, **v) for k, v in raw.items()}

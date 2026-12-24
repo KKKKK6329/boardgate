@@ -236,3 +236,126 @@ def test_imp_unidentified_pair_no_target():
     assert row["kind"] == "unknown" and row["target_ohm"] is None
     assert any(f.rule_id == "IMP-PAIR-UNIDENTIFIED" for f in imp["findings"])
     assert "SIG_A" not in imp["fab_notes"]  # 未识别不进投板说明
+
+
+# ---- BOM L2/L3 + 规范包 R1/R3（2026-12-24）----
+from boardgate.core.models import Component, Pad, SilkText
+from boardgate.rules.bom_l2_l3 import check_board_l2, check_board_l3
+from boardgate.rules.spec_pack import check_board_spec_r1_r3
+
+# 夹具候选取自 2026-12-24 lib_Device.search 实测返回形态
+_SEARCH_100UF = [
+    {"name": "CA45A-B-6.3V-100uF-K", "supplier_part": "C166700",
+     "footprint": "CAP-SMD_L3.5-W2.8-R-RD", "supplier_footprint": "CASE-B_3528",
+     "value": "100uF", "classification": ["电容", "钽电容"]},
+    {"name": "T491D107K020AT", "supplier_part": "C122302",
+     "footprint": "CAP-SMD_L7.3-W4.3-R-RD", "supplier_footprint": "CASE-D_7343",
+     "value": "100uF", "classification": ["电容", "钽电容"]},
+]
+_SEARCH_10UF = [
+    {"name": "0603X106M250NT", "supplier_part": "C479655",
+     "footprint": "C0603", "supplier_footprint": "0603",
+     "value": "10uF", "classification": ["电容", "贴片电容(MLCC)"]},
+]
+
+
+def test_l2_not_found_and_exact_match():
+    comps = [
+        # 100uF/0603 库里未查到（同值只有钽壳号）-> 报，给候选
+        Component(designator="C1", value="100uF", footprint="C0603"),
+        # 10uF/1608 与库里 0603 别名等价 -> 查到，不报
+        Component(designator="C2", value="10uF", footprint="1608"),
+        # 有编号走 L1，L2 不查
+        Component(designator="C3", value="100uF", footprint="C0603",
+                  supplier_part="C19702"),
+    ]
+    cache = {"100uF": _SEARCH_100UF, "10uF": _SEARCH_10UF}
+    hits = check_board_l2(comps, lambda kw: cache.get(kw))
+    assert [(f.rule_id, f.designators) for f in hits] == [
+        ("BOM-L2-NOT-FOUND", ["C1"])]
+    assert "未查到" in hits[0].title and "不代表现实中不存在" in hits[0].detail
+    assert hits[0].evidence["nearest"][0]["supplier_part"] == "C166700"
+
+
+def test_l2_search_unavailable_no_conclusion():
+    comps = [Component(designator="C1", value="100uF", footprint="C0603")]
+    assert check_board_l2(comps, lambda kw: None) == []
+    def boom(kw):
+        raise RuntimeError("offline")
+    assert check_board_l2(comps, boom) == []
+
+
+def test_l3_cap_range_mlcc_and_tantalum():
+    comps = [
+        Component(designator="C1", value="100uF", footprint="C0603"),   # 报
+        Component(designator="C2", value="10uF", footprint="C0603"),    # 正常
+        Component(designator="C3", value="100uF", footprint="CASE-A_3216",
+                  description="钽电容"),                                  # A壳超47uF 报
+        Component(designator="C4", value="100uF", footprint="CASE-D_7343",
+                  description="钽电容"),                                  # D壳正常
+    ]
+    hits = check_board_l3(comps)
+    assert [(f.rule_id, f.designators) for f in hits] == [
+        ("BOM-L3-CAP-RANGE", ["C1"]), ("BOM-L3-CAP-RANGE", ["C3"])]
+    assert all(f.severity.value == "note" for f in hits)
+    assert all("需人工确认" in f.title for f in hits)
+
+
+def test_l3_voltage_vs_net_and_resistor_power():
+    comps = [
+        Component(designator="C1", value="10uF", footprint="C0805",
+                  voltage_rated="6.3V",
+                  pads=[Pad(number="1", net="12V"), Pad(number="2", net="GND")]),
+        Component(designator="C2", value="10uF", footprint="C0805",
+                  voltage_rated="16V",
+                  pads=[Pad(number="1", net="12V"), Pad(number="2", net="GND")]),
+        Component(designator="R1", value="10k", footprint="R0603",
+                  description="贴片电阻 1/4W"),
+        Component(designator="R2", value="10k", footprint="R1206",
+                  description="贴片电阻 1/4W"),
+    ]
+    hits = check_board_l3(comps)
+    assert [(f.rule_id, f.designators) for f in hits] == [
+        ("BOM-L3-VOLTAGE-NET", ["C1"]),
+        ("BOM-L3-RESISTOR-POWER", ["R1"])]
+
+
+def test_spec_r1_interface_label():
+    board = BoardData(
+        components=[
+            # UART 排针旁无功能名 -> R1，建议文案 UART
+            Component(designator="J1", footprint="HDR-1x4", x=1000, y=1000,
+                      pads=[Pad(number="1", net="TX"), Pad(number="2", net="RX"),
+                            Pad(number="3", net="GND")]),
+            # USB 口旁有 USB 字样 -> 不报
+            Component(designator="J2", description="USB连接器", x=3000, y=1000,
+                      pads=[Pad(number="1", net="USB_DP")]),
+            # 普通 IC 不查
+            Component(designator="U1", footprint="SOT-223", x=1000, y=3000),
+        ],
+        silk_texts=[SilkText(text="USB", kind="string", layer=3,
+                             x=3100, y=1100, font_size=45)])
+    hits = check_board_spec_r1_r3(board)
+    assert [(f.rule_id, f.designators) for f in hits] == [
+        ("SPEC-R1-IFACE-LABEL", ["J1"])]
+    assert hits[0].evidence["suggested_label"] == "UART"
+    assert hits[0].source  # 规范包必填出处
+
+
+def test_spec_r3_power_entry_label():
+    board = BoardData(
+        components=[
+            # DC 座 12V 入口无标记 -> R1+R3
+            Component(designator="J1", description="DC座", x=1000, y=1000,
+                      pads=[Pad(number="1", net="12V"), Pad(number="2", net="GND")]),
+            # 有 DC 12V 字样 -> 都不报
+            Component(designator="J2", description="DC座", x=3000, y=1000,
+                      pads=[Pad(number="1", net="12V"), Pad(number="2", net="GND")]),
+        ],
+        silk_texts=[SilkText(text="DC 12V", kind="string", layer=3,
+                             x=3100, y=1100, font_size=45)])
+    hits = check_board_spec_r1_r3(board)
+    assert [(f.rule_id, f.designators) for f in hits] == [
+        ("SPEC-R1-IFACE-LABEL", ["J1"]), ("SPEC-R3-POWER-LABEL", ["J1"])]
+    assert hits[1].evidence["voltage"] == "12V"
+    assert "DC 12V" in hits[1].suggestion
