@@ -1,5 +1,5 @@
 """模型客户端接口层（不含真实 key；key 经环境变量注入）。
-同一组样例多厂商实测记录格式见 docs/model-compat.md（待建）。"""
+同一组样例多厂商实测材料与记录表模板见 docs/model-compat-test.md（尚未实测）。"""
 from __future__ import annotations
 import os
 from dataclasses import dataclass
